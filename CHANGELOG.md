@@ -2,6 +2,13 @@
 
 All releases of the `account-pool` plugin. Up to 3.13 its session tracker was a separate plugin, `account-pool-tracker` (last version 1.5.1); since 4.0 it is part of `account-pool`.
 
+## 4.1.4
+
+- **`relogin` works for an account whose label is not an email.** An account added with plain `hermes auth add --label work` (or `claude2`, `personal`) could not be signed in again: the new sign-in's email was compared with the label, never matched, and was discarded as `Signed in as you@example.com, not work`, from the terminal and from the page's **Sign in again** alike, the right account included. Such a label has no email to compare, so the sign-in is now kept in the old entry's place, label and position unchanged, unless its email is already another account in the pool. Email labels are checked exactly as before.
+- `check`: no `WRONG LABEL` for such an account either; it compared the same way and flagged every one.
+- README: `relogin` says so. The PDF is not regenerated.
+- Tests: `api_sandbox` +2 (a non-email label signed in again as its account, and as an email already in the pool).
+
 ## 4.1.3
 
 - **A reset days away names its date.** A time more than 20 hours away showed only its weekday (`Wed 08:59 AM`), so a weekly reset could read as this week's or next week's Wednesday. It now shows the day and the date: `Wed, Nov 11, 08:59 AM` on the Accounts page (in Desktop's locale, `Wed 11 Nov, 08:59` in en-GB), `Wed 11 Nov 08:59` in `usage`, `who`, `balance`, the alerts and the daily summary. Times within 20 hours are unchanged.

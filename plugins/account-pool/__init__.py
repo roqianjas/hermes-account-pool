@@ -1398,7 +1398,7 @@ def _problems(provider, entry, ident):
             out.append(f"COOLING DOWN since {_hhmm(getattr(entry, 'last_status_at', None))}: token refresh "
                        f"failed (usually a network drop), not a quota limit. The balance timer retries it "
                        f"automatically; now: hermes auth refresh {provider} {entry.id}")
-    if ident and "@" in ident and ident.lower() != (entry.label or "").lower():
+    if ident and "@" in ident and "@" in (entry.label or "") and ident.lower() != entry.label.lower():
         out.append(f"WRONG LABEL: the real account is {ident}")
     return out
 
@@ -2637,7 +2637,21 @@ def _accept_relogin(provider: str, label: str, old_id: str, old_priority: int, f
     """Swap a fresh sign-in in for the old entry, keeping label and position; discard it if it is someone else."""
     pool = _pool(provider)
     ident = _identity(provider, fresh)
-    if ident and "@" in ident and ident.lower() != label.lower():
+    # Only an email label can be compared with the signed-in email. An account added with plain
+    # `hermes auth add --label work` has no email to match, so the comparison would discard every
+    # sign-in, the right account included; for such a label only refuse an email already pooled.
+    if ident and "@" in ident and "@" not in label:
+        taken = next((e for e in pool.entries() if e.id not in (fresh.id, old_id)
+                      and (e.label or "").lower() == ident.lower()), None)
+        if taken:
+            idx, _, _ = pool.resolve_target(fresh.id)
+            if idx is not None:
+                pool.remove_index(idx)
+            _p(f"Signed in as {ident}, which is already in the pool as id={taken.id}. The new sign-in was "
+               f"discarded; the old entry is unchanged.")
+            _p(f"Retry in a browser signed in as the account behind {label} (its own Chrome profile or a private window).")
+            return 1
+    elif ident and "@" in ident and ident.lower() != label.lower():
         idx, _, _ = pool.resolve_target(fresh.id)
         if idx is not None:
             pool.remove_index(idx)
