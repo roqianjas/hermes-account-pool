@@ -283,6 +283,14 @@ await click(within(document.querySelector('[data-table="schedules"] tbody tr')).
 await click(screen.getAllByText('Remove schedule').find(b => b.tagName === 'BUTTON' && !b.getAttribute('aria-label')))
 await waitFor(() => ok(lastPost('/action')?.body.action === 'unschedule' && lastPost('/action').body.target === status.schedules[0].label, 'unschedule posts the label'))
 
+// limit reset: no button without the backend's mode (an older backend), a dialog with the provider's page with it
+ok(!document.querySelector('[aria-label="Limit reset"]') === !status.reset, 'reset button follows the backend')
+await click(within(rows[0]).getByLabelText('Limit reset'))
+ok(screen.getByText(/claude\.ai\/settings\/usage/), 'reset dialog names the page where a reset is used')
+await click(screen.getByText('Check now'))
+await waitFor(() => ok(lastPost('/action')?.body.action === 'reset' && lastPost('/action').body.target === status.rotation[0].id, 'reset posts the id'))
+await click(screen.getAllByText('Close').find(b => b.tagName === 'BUTTON'))
+
 // remove
 await click(within(rows[2]).getByLabelText('Remove'))
 ok(screen.getByText(`Remove ${status.rotation[2].label}?`), 'remove dialog opens')

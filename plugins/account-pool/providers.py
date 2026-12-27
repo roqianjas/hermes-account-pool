@@ -59,6 +59,8 @@ class Adapter:
     wake_model = ""               # model `wake` uses when none is set
     last_window = None            # (percent, reset, seconds) of the short window, set by usage()
     last_week = None              # (percent, reset) of the account-wide weekly limit, set by usage()
+    last_resets = None            # saved limit resets the account can spend, set by usage(); None: not reported
+    reset_url = ""                # the provider's page for limit resets, when only that page can spend one
     last_models = ()              # ((name, percent, reset), ...) of model-family limits, set by usage()
 
     def identity(self, entry):
@@ -99,6 +101,14 @@ class Adapter:
     @property
     def has_wake(self) -> bool:
         return type(self).wake is not Adapter.wake
+
+    def redeem(self, entry, force=False):
+        """Spend one saved limit reset. Returns (done, message)."""
+        return False, "not available"
+
+    @property
+    def has_redeem(self) -> bool:
+        return type(self).redeem is not Adapter.redeem
 
     @property
     def has_models(self) -> bool:
@@ -155,6 +165,9 @@ class Anthropic(Adapter):
     wake_model = "claude-haiku-4-5"
     base = "https://api.anthropic.com"
     signin_methods = ("code",)
+    # Limit resets are spent in Settings > Usage only (support.claude.com, "What is a limit reset?"); the usage
+    # answer does not say whether an account has one.
+    reset_url = "https://claude.ai/settings/usage"
     # Model-family weekly limits in the usage answer: shown, never in the headline percent (Hermes'
     # own reader marks them model-scoped: a full Opus week does not stop the account's other models).
     model_limits = (("seven_day_opus", "Opus week"), ("seven_day_sonnet", "Sonnet week"))
@@ -288,10 +301,14 @@ class OpenAICodex(Adapter):
         self.last_window = None
         self.last_week = None
         self.last_models = ()
+        self.last_resets = None
         try:
             req = urllib.request.Request(self.url, headers=self._headers(entry))
             with urllib.request.urlopen(req, timeout=20) as r:
-                rl = (json.loads(r.read()) or {}).get("rate_limit") or {}
+                data = json.loads(r.read()) or {}
+            rl = data.get("rate_limit") or {}
+            saved = (data.get("rate_limit_reset_credits") or {}).get("available_count")
+            self.last_resets = int(saved) if isinstance(saved, (int, float)) else 0
         except Exception as x:
             self.last_error = self.explain(x, entry)
             return None
@@ -321,6 +338,16 @@ class OpenAICodex(Adapter):
             pct = 100.0
         detail = " · ".join(f"{n} {p:.0f}%" for n, p, _ in windows)
         return pct, reset, detail
+
+    def redeem(self, entry, force=False):
+        # Hermes' own `/usage reset`: it checks the usage and the saved count again, then spends one.
+        try:
+            from agent.account_usage import redeem_codex_reset_credit
+        except ImportError:
+            return False, "this Hermes cannot use saved resets yet. Fix: hermes update"
+        got = redeem_codex_reset_credit(base_url=getattr(entry, "base_url", None) or None,
+                                        api_key=getattr(entry, "access_token", "") or "", force=force)
+        return got.redeemed, got.message.replace("`/usage reset --force`", "--force")
 
     def _model_ids(self, entry):
         """The account's model list as Hermes reads it, and whether it came live.

@@ -2,6 +2,19 @@
 
 All releases of the `account-pool` plugin. Up to 3.13 its session tracker was a separate plugin, `account-pool-tracker` (last version 1.5.1); since 4.0 it is part of `account-pool`.
 
+## 4.2.0
+
+macOS support and limit resets.
+
+- **The balance timer runs on macOS.** `setup --timer` only knew systemd and Task Scheduler, so on a Mac nothing ordered the accounts: new sessions stayed on whichever account was first, however full, and timed unparks, schedules, automatic wake and alerts did not run. It now installs a launchd agent (every 5 minutes and at login, one run at a time, stopped after 10 minutes). `doctor`, the page, `setup --undo` and `uninstall.sh` know it.
+- **macOS notifications** through `osascript`; before, desktop alerts needed `notify-send`.
+- **Process check on macOS.** The gateway and Hermes Desktop's backend were taken for plain sessions (there is no `/proc`), so `doctor` gave the wrong fix after an update.
+- **Page sign-in on macOS** no longer opens the link in the default browser of the computer Hermes runs on; the page shows it, as on Linux.
+- **An account whose limit was reset early comes back.** `balance` released only accounts it had benched itself. One that Hermes held for a 429 stayed out until the old reset time, days for a weekly limit, although its limit was open again.
+- **New: `reset`**, also as a button on the page. openai-codex: lists and spends saved limit resets through Hermes. anthropic: names Claude's page, the only place a reset can be used, and puts the account back in rotation afterwards.
+- The PDF guide is still the one of 4.1.3.
+- Tests: new `macos_sandbox`; `setup_sandbox` and `insights_sandbox` now pass on a Mac; the page test finds its packages in newer Hermes checkouts.
+
 ## 4.1.3
 
 - **A reset days away names its date.** A time more than 20 hours away showed only its weekday (`Wed 08:59 AM`), so a weekly reset could read as this week's or next week's Wednesday. It now shows the day and the date: `Wed, Nov 11, 08:59 AM` on the Accounts page (in Desktop's locale, `Wed 11 Nov, 08:59` in en-GB), `Wed 11 Nov 08:59` in `usage`, `who`, `balance`, the alerts and the daily summary. Times within 20 hours are unchanged.

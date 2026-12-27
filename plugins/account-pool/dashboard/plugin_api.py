@@ -108,10 +108,10 @@ def _exit_text(x: SystemExit) -> str:
 
 def _run(handler, **kw) -> dict:
     """Run a CLI handler with its output captured. Caller holds _exclusive()."""
-    # The page asks for confirmation itself, so `remove` and `strategy` run with --yes (_dispatch rejects it elsewhere).
+    # The page asks for confirmation itself, so `remove`, `strategy` and `reset` run with --yes (_dispatch rejects it elsewhere).
     args = SimpleNamespace(provider=None, action=None, target=None, until=None, threshold=None, dry_run=False,
-                           hours=None, minutes=None, yes=kw.get("action") in ("remove", "strategy"), key=False,
-                           every=None, chart=False, only=None)
+                           hours=None, minutes=None, yes=kw.get("action") in ("remove", "strategy", "reset"), key=False,
+                           every=None, chart=False, only=None, force=False)
     for k, v in kw.items():
         setattr(args, k, v)
     with core._capture() as buf:
@@ -360,6 +360,7 @@ def _status(provider: str) -> dict:
         "wake": dict(core._wake_cfg(provider), available=ad.has_wake, model_text=core._wake_model_text(provider),
                      model_name=core._wake_model_name(provider)),
         "privacy": core._private(),
+        "reset": {"mode": core._reset_mode(provider), "url": ad.reset_url},
     }
 
 
@@ -469,12 +470,12 @@ def live(body: dict):
             "message": f"Usage n/a for {len(failed)} account(s): {failed[0]['note']}" if failed else ""}
 
 
-ACTIONS = {"park", "unpark", "remove", "balance", "check", "notify", "schedule", "unschedule", "strategy"}
+ACTIONS = {"park", "unpark", "remove", "balance", "check", "notify", "schedule", "unschedule", "strategy", "reset"}
 
 
 @router.post("/action")
 def action(body: dict):
-    """park / unpark / remove / balance / check / notify / schedule / unschedule / strategy, with the CLI's rules."""
+    """park / unpark / remove / balance / check / notify / schedule / unschedule / strategy / reset, with the CLI's rules."""
     name = str(body.get("action") or "").strip().lower()
     if name not in ACTIONS:
         raise HTTPException(400, f"Action must be one of: {', '.join(sorted(ACTIONS))}.")
@@ -493,12 +494,14 @@ def action(body: dict):
         if isinstance(only, (list, tuple)):
             only = ",".join(str(x) for x in only)
         kw["only"] = str(only) if only else None
+    if name == "reset" and not kw["target"]:
+        raise HTTPException(400, "reset needs a target.")
     if name == "balance":
         kw["dry_run"] = bool(body.get("dry_run"))
         if body.get("threshold") is not None:
             kw["threshold"] = float(body["threshold"])
     with _exclusive():
-        if name in ("balance", "check"):
+        if name in ("balance", "check", "reset"):
             wait = _wait(_NET.get(p), NET_MIN_GAP)
             if wait:
                 return {"ok": False, "rc": 2, "output": f"This ran less than a minute ago. Try again in {wait}s."}

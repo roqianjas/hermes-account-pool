@@ -2,7 +2,7 @@
 
 Run several accounts of one provider in [Hermes Agent](https://hermes-agent.nousresearch.com/docs) and manage them from one command, `hermes account`, or from an Accounts page in Hermes Desktop. Add accounts with a verified email, see live usage per account (the 5-hour window and the weekly limit), spread the load before an account runs out, start an idle account's 5-hour window early, park accounts for a while or on a weekly schedule, see which bot is on which account and how many tokens each bot uses, mask the emails for a screenshot, and get an alert or a daily summary.
 
-Version 4.1.3 · MIT · Hermes Agent ≥ 0.21.6 · Linux or Windows 10/11 · Indonesian PDF guide in [`docs/`](docs/hermes-account-pool.pdf)
+Version 4.2.0 · MIT · Hermes Agent ≥ 0.21.6 · Linux, macOS or Windows 10/11 · Indonesian PDF guide in [`docs/`](docs/hermes-account-pool.pdf)
 
 ![The Accounts page in Hermes Desktop: eight accounts in rotation with their usage and weekly limit, the bots on each account, two parked accounts with their reset times, two park schedules and the forecast](docs/screenshots/accounts.png)
 
@@ -88,9 +88,9 @@ Run both: `hermes plugins install` puts the plugin into one profile, and `setup`
 
 ## Requirements
 
-- Hermes Agent ≥ 0.21.6 on Linux or on Windows 10/11 (Hermes' own Windows install, no WSL needed). The timer uses systemd user services on Linux (`systemctl --user`) and Task Scheduler on Windows, without admin rights. On macOS the commands work; run `hermes account all balance` with launchd or cron instead of the timer.
+- Hermes Agent ≥ 0.21.6 on Linux, on macOS or on Windows 10/11 (Hermes' own Windows install, no WSL needed). The timer uses systemd user services on Linux (`systemctl --user`) Task Scheduler on Windows and a launchd agent on macOS, without admin rights.
 - Two or more accounts of the same provider. Built-in usage support: Claude Pro / Max / Team (`anthropic`) and ChatGPT Plus / Pro / Team (`openai-codex`). Other providers get the generic commands (see [Providers](#providers)).
-- Optional: desktop alerts need `notify-send` on Linux (package `libnotify-bin`); Windows shows them as Windows notifications through Windows PowerShell, which every Windows 10 and 11 has. Telegram alerts need a Telegram bot set up in Hermes, with a home channel (send `/sethome` to the bot in the chat that should get them) or a chat id given with `notify telegram-to=`.
+- Optional: desktop alerts need `notify-send` on Linux (package `libnotify-bin`); macOS shows them through `osascript`, Windows as Windows notifications through Windows PowerShell, which every Windows 10 and 11 has. Telegram alerts need a Telegram bot set up in Hermes, with a home channel (send `/sethome` to the bot in the chat that should get them) or a chat id given with `notify telegram-to=`.
 - Optional: Hermes Desktop with desktop plugins, for the Accounts page. Tested with Hermes Agent 0.21.6.
 
 ## Install, update, uninstall
@@ -154,7 +154,7 @@ hermes plugins install account-pool --enable
 hermes account anthropic setup --timer --strategy
 ```
 
-The catalog installs the version its maintainers reviewed (now 4.0.1; 4.1.3 is on GitHub until the catalog entry moves), and `hermes plugins update account-pool` moves on when the catalog entry moves to a newer release. To follow this repository's `main` instead, install from GitHub:
+The catalog installs the version its maintainers reviewed (now 4.0.1; 4.2.0 is on GitHub until the catalog entry moves), and `hermes plugins update account-pool` moves on when the catalog entry moves to a newer release. To follow this repository's `main` instead, install from GitHub:
 
 ```bash
 hermes plugins install roqianjas/hermes-account-pool#plugins/account-pool --enable
@@ -177,7 +177,7 @@ Each one is in the [Security and privacy disclosure](#security-and-privacy-discl
 $ hermes account anthropic setup --timer
 [anthropic] Setup: the default profile and 2 other profile(s) in /home/you/.hermes
   Accounts page    backend listed in 0 of 2 other profile(s)
-  Session tracking 4.1.3, active in 1 of 3 profile(s)
+  Session tracking 4.2.0, active in 1 of 3 profile(s)
   Balance timer    not installed
   Rotation         fill_first in all 3 profile(s)
 Changes:
@@ -203,7 +203,7 @@ It shows what it found and every change it would make, asks once, then makes the
 | `--undo` | Removes the plugin links and the `plugins.enabled` entries in the other profiles, and takes the provider out of the timer: the timer then runs the other providers with accounts, one line each, and no longer picks up new ones; it goes when no provider is left. It keeps the plugin in the default profile, the accounts, parked accounts, settings, data files and strategies, and names parked accounts that would stay out of rotation. |
 | `--yes` | No question. Without a terminal (cron, an agent's shell) `setup` shows the plan and changes nothing unless `--yes` is given. |
 
-Every config change goes through `hermes config set`, so the files keep Hermes' own format and checks. On a system without systemd or Task Scheduler (macOS), `--timer` says so; run `balance` some other way (launchd, cron).
+Every config change goes through `hermes config set`, so the files keep Hermes' own format and checks. On a system without systemd, launchd or Task Scheduler, `--timer` says so; run `balance` some other way (cron).
 
 A custom `HERMES_HOME` is respected. Running sessions load the session tracker after `/reset` or after a gateway or desktop restart. After an update, `doctor` and the Accounts page name each process that still runs an older one. A process that still has the 3.x `account-pool-tracker` loaded keeps counting with it until it restarts; the new tracker stays out of its way, so no call is counted twice. The Accounts page needs two more steps in Hermes Desktop, see [Turn the page on](#turn-the-page-on). A profile created later needs `setup` again before Hermes Desktop can show the page while it runs that profile; `doctor` names such profiles.
 
@@ -286,7 +286,7 @@ hermes account anthropic doctor
 ```
 [anthropic] Setup: the default profile and 2 other profile(s) in /home/you/.hermes
   Accounts page    backend listed in 2 of 2 other profile(s)
-  Session tracking 4.1.3, active in 1 of 3 profile(s)
+  Session tracking 4.2.0, active in 1 of 3 profile(s)
   Balance timer    runs every provider with accounts (now: anthropic), active
   Rotation         fill_first in all 3 profile(s)
 Changes:
@@ -483,6 +483,7 @@ hermes account <provider> <action> [target] [options]
   wake     [<target>[,...]] [--dry-run] start the 5-hour window of idle accounts now (one tiny request each)
            status|models|auto-on|auto-off|model=<id>
                                         the setting and every window; the timer keeps windows running
+  reset    [<target>] [--force] [--yes] use a saved limit reset (openai-codex), or say where to (anthropic)
   privacy  [on|off|status]              mask emails in the output, alerts and the page: al•••e@e•••.com
   help                                  show the help
 
@@ -756,7 +757,7 @@ $ hermes account anthropic doctor
   OK    strategy fill_first in 6 profiles
   OK    every profile uses the shared account pool
   OK    session tracking active in every profile
-  OK    running sessions count with session tracking 4.1.3
+  OK    running sessions count with session tracking 4.2.0
   OK    Accounts page backend enabled in every profile
   OK    account-pool-parking.json permissions 600
   OK    balance timer active, last run 2026-10-10 18:36:09 WIB
@@ -767,7 +768,7 @@ $ hermes account anthropic doctor
   0 failure(s), 0 warning(s).
 ```
 
-Run it after installing, after a Hermes update, or when bots behave oddly. Every FAIL or WARN line includes the fix. It warns when Hermes is older than 0.21.6: builds before 0.21.6 install and load the plugin without checking its `requires_hermes`. A process loads the session tracker when it starts, so after an update the gateway, Hermes Desktop and long sessions keep the old one; doctor then warns `session tracker 4.1.3 is not loaded yet by: the gateway (...); Hermes Desktop (...)` with the restart each one needs. Tokens without a bot name in the last half hour mean an `account-pool-tracker` 1.2.0 or older is still running. For parked accounts it warns when Hermes has one in rotation again, when one left the pool, when Hermes holds an account as parked that the park list does not name, and when a park without an end time has no balance timer to renew it. For Telegram it warns when the bot has no home channel. A leftover `account-pool-tracker` from 3.x is a WARN with `Fix: hermes account <provider> setup`. A profile on another strategy is a FAIL (`Fix: hermes account <provider> strategy fill_first`); a value Hermes does not know is only a WARN, because Hermes then uses `fill_first`. Exit code 1 when there is a FAIL. For a provider with no accounts it says `not in use, nothing to check`.
+Run it after installing, after a Hermes update, or when bots behave oddly. Every FAIL or WARN line includes the fix. It warns when Hermes is older than 0.21.6: builds before 0.21.6 install and load the plugin without checking its `requires_hermes`. A process loads the session tracker when it starts, so after an update the gateway, Hermes Desktop and long sessions keep the old one; doctor then warns `session tracker 4.2.0 is not loaded yet by: the gateway (...); Hermes Desktop (...)` with the restart each one needs. Tokens without a bot name in the last half hour mean an `account-pool-tracker` 1.2.0 or older is still running. For parked accounts it warns when Hermes has one in rotation again, when one left the pool, when Hermes holds an account as parked that the park list does not name, and when a park without an end time has no balance timer to renew it. For Telegram it warns when the bot has no home channel. A leftover `account-pool-tracker` from 3.x is a WARN with `Fix: hermes account <provider> setup`. A profile on another strategy is a FAIL (`Fix: hermes account <provider> strategy fill_first`); a value Hermes does not know is only a WARN, because Hermes then uses `fill_first`. Exit code 1 when there is a FAIL. For a provider with no accounts it says `not in use, nothing to check`.
 
 ### setup
 
@@ -836,6 +837,15 @@ An account's [5-hour window](#concepts) starts with its first request. An accoun
 - **`wake models`** lists the models the account offers, read now from the provider through the first signed-in account in rotation (a second one if that fails). Listing models is not a model request and uses no quota. Anthropic's list is the one Hermes' model picker reads (`/v1/models`); Codex's leaves out the `-900k` variants and `spark`, which has its own usage limit, so a request to it would not start the 5-hour window. The model in use is on the last line, and marked in the list when the list has it (Codex's default is the smallest model in the list; Anthropic's `claude-haiku-4-5` is an alias the list shows with its date). The list is saved in `account-pool-state.json`: when the provider cannot be reached, `wake models` shows the saved one and says why, and `model=<id>` with an id the saved list lacks is still set, with a note.
 - A failed wake says why (`rate-limited: the account is at a limit, so its window is running already`, `sign-in rejected (401): sign in again`, `model ... not accepted`) and the command exits with 1. Every wake, good or failed, goes into the [activity log](#log).
 - **What it does not do.** It adds no quota: the limits stay the same, only the start of the window moves. A pool whose accounts are busy all day has its windows running anyway, so there is nothing to wake.
+
+### reset
+
+Providers sometimes give an account a limit reset it can use when it wants. `reset` works with those; it adds no quota of its own.
+
+- **openai-codex**: `hermes account openai-codex reset` lists how many resets each account has saved. `reset <target>` reads the live usage, asks, and spends one through Hermes' own `/usage reset`. Below 100% it refuses, because most of the reset would be wasted; `--force` uses it anyway. The account goes back into rotation at once; a parked one stays parked. It cannot be undone.
+- **anthropic**: a reset is used only on Claude's own page (Settings > Usage, **Reset for free**, see [What is a limit reset?](https://support.claude.com/en/articles/17007452-what-is-a-limit-reset)), and the usage answer does not say whether an account has one. `reset <target>` names the page while the account is at its limit; run again afterwards, it reads the live usage and puts the account back in rotation.
+- On the Accounts page: the **Limit reset** button of a row.
+- `balance` also notices by itself: an account Hermes still holds for a 429, whose live usage is below the threshold again, is released 10 minutes or more after the 429.
 
 ### privacy
 
@@ -1082,7 +1092,7 @@ Why benching at 90% helps: when an account hits its limit, Hermes retries once a
 
 ## The timer
 
-`hermes account <provider> setup --timer` installs it; `doctor` and the Accounts page show its state, last run and next run on both systems.
+`hermes account <provider> setup --timer` installs it; `doctor` and the Accounts page show its state, last run and next run on every system.
 
 ### Linux (systemd)
 
@@ -1101,6 +1111,18 @@ systemctl --user enable --now hermes-account-balance.timer          # start agai
 - **Providers**: the timer runs `hermes account all balance`, so every provider with accounts is balanced, including one that gets its first account later. On a unit from 3.10.2 or older (one `ExecStart` line per provider), `doctor` warns about a provider with accounts that the timer misses; `hermes account <provider> setup --timer` switches the unit to `all`.
 - **Only some providers**: replace the `all` line with one line per provider (`ExecStart=... account anthropic balance`), or run `hermes account <provider> setup --undo` for the one to leave out.
 - **Remove**: `hermes account <provider> setup --undo` with only that provider left removes the timer; `systemctl --user disable --now hermes-account-balance.timer` stops it at once.
+
+### macOS (launchd)
+
+```bash
+launchctl print gui/$(id -u)/hermes-account-balance | grep -E 'state|interval|exit'   # status
+tail -20 ~/.hermes/account-pool-timer/balance.log                                     # recent runs
+launchctl kickstart gui/$(id -u)/hermes-account-balance                               # run now
+launchctl bootout gui/$(id -u)/hermes-account-balance                                 # stop
+hermes account anthropic setup --timer                                                # start again
+```
+
+The agent `~/Library/LaunchAgents/hermes-account-balance.plist` runs `balance.sh` in `~/.hermes/account-pool-timer/` at login and every 5 minutes. It never runs two at a time, a run is stopped after 10 minutes, and nothing runs while the Mac sleeps. Options you add to the `account all balance` line in `balance.sh` (`--threshold 85`) survive `setup`. The log moves to `balance.log.1` at 1 MB. `setup --undo` with only that provider left, and `uninstall.sh`, remove the agent and the script.
 
 ### Windows (Task Scheduler)
 
@@ -1357,7 +1379,7 @@ At least two. `report` tells you when the whole pool was nearly full at the same
 - `add` and `relogin` need a terminal (or the Accounts page) to show the sign-in link, paste the code or type the key. Without one they stop at once with the command to run, instead of waiting for input.
 - The Codex browser sign-in needs the browser on the computer that runs Hermes (or the Accounts page, which hands the pasted address to Hermes). OpenAI accepts only `http://localhost:1455/auth/callback` as the return address for the Codex client, so the port cannot be changed.
 - The Accounts page follows the Hermes Desktop plugin SDK as of Hermes Agent 0.21.6. A future SDK change can break the page; the command is not affected.
-- The timer needs systemd (Linux) or Task Scheduler (Windows 10 and 11). On macOS run `hermes account all balance` every few minutes with launchd or cron. On Windows the task runs only while you are signed in.
+- The timer needs systemd (Linux), launchd (macOS) or Task Scheduler (Windows 10 and 11). On macOS and Windows it runs only while you are signed in, and not while the computer sleeps.
 - Windows support (3.13.0) is covered by `tests/windows_sandbox.py`, which drives the Windows code with a stand-in for Task Scheduler. The Windows pieces (`balance.cmd` and `balance.vbs` through `cmd.exe` and `wscript.exe`, junctions, the file locks) were also run with Windows' own Python under Wine. Registering the task with the real Task Scheduler follows how Hermes registers its own gateway task on Windows; the `tests` workflow (`.github/workflows/tests.yml`, started by hand) runs it on a Windows runner. Please report what you see on your machine.
 
 ## Contributing, changelog, license

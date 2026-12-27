@@ -1030,6 +1030,9 @@ function AccountsView({ data, provider, openDialog }) {
               ? h(IconButton, { icon: 'key', label: 'Sign in again', onClick: () => openDialog({ type: 'relogin', row: r }) })
               : null,
             h(IconButton, { icon: 'debug-pause', label: 'Park (take out of rotation)', onClick: () => openDialog({ type: 'park', row: r }) }),
+            data.reset && data.reset.mode && r.auth === 'oauth'
+              ? h(IconButton, { icon: 'history', label: 'Limit reset', onClick: () => openDialog({ type: 'reset', row: r }) })
+              : null,
             h(IconButton, { icon: 'calendar', label: 'Park on a schedule', onClick: () => openDialog({ type: 'schedule', row: r, current: schedOf(r.label) }) }),
             h(IconButton, { icon: 'trash', label: 'Remove', onClick: () => openDialog({ type: 'remove', row: r }) }))))
       }))),
@@ -1560,6 +1563,21 @@ function AccountsPage() {
           const r = await post('/action', { action: 'unpark', provider, target: dialog.row.id })
           if (!r.ok) throw new Error(r.output || 'Unpark failed')
           done(firstLine(r.output))
+        }
+      })
+    } else if (dialog.type === 'reset' && data.reset) {
+      const redeem = data.reset.mode === 'redeem'
+      modal = h(ConfirmDialog, {
+        open: true, onClose: close, title: redeem ? `Use a saved limit reset of ${dialog.row.label}?` : `Limit reset of ${dialog.row.label}`,
+        confirmLabel: redeem ? 'Use reset' : 'Check now', busyLabel: redeem ? 'Resetting…' : 'Checking…',
+        description: redeem
+          ? 'Reads its live usage first. A reset is spent only when the account has one saved and its limit is reached. It cannot be undone.'
+          : `Resets are used on the provider's page: sign in as this account at ${data.reset.url} and choose Reset for free, if it has one. Check now then reads its live usage and puts it back in rotation.`,
+        onConfirm: async () => {
+          const r = await post('/action', { action: 'reset', provider, target: dialog.row.id })
+          if (!r.ok && r.rc === 2) throw new Error(r.output)
+          invalidate()
+          setDialog({ type: 'result', title: 'Limit reset', text: r.output })
         }
       })
     } else if (dialog.type === 'remove') {

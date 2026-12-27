@@ -7,7 +7,7 @@
 #                 The timer balances every provider with accounts whichever you name.
 # --set-strategy  set credential_pool_strategies.<provider>=fill_first in every profile
 #                 that has another value (needed by balance)
-# --no-timer      skip the systemd user timer that runs `balance` every 5 minutes
+# --no-timer      skip the timer (systemd, or launchd on macOS) that runs `balance` every 5 minutes
 #
 # After copying the plugin it runs `hermes account <provider> setup --yes`, the same
 # step that follows `hermes plugins install`. Setup also links the plugin into every
