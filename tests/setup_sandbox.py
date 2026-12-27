@@ -67,6 +67,8 @@ def fake_hermes(profile, *args):
     core._set_enabled(home, args[2], False)
 
 
+core.MACOS = False                       # this file tests the systemd timer; macos_sandbox has launchd
+real_available, core._timer_available = core._timer_available, lambda: True
 core._systemctl = fake_systemctl
 core._run_hermes = fake_hermes
 core._timer_active = lambda: STATE["active"]
@@ -338,6 +340,7 @@ check(rc == 0 and "Nothing to change." in text, "undo twice: nothing to change")
 core._pool_providers = real_pool_providers
 
 # ── no systemd ───────────────────────────────────────────────────────────────
+core._timer_available = real_available
 real_which = core.shutil.which
 core.shutil.which = lambda name, *a, **k: None if name == "systemctl" else real_which(name, *a, **k)
 try:

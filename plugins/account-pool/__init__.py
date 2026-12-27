@@ -143,8 +143,10 @@ def _load_providers():
 
 providers = _load_providers()
 winsys = _load_module("account_pool_winsys", "winsys.py")      # Task Scheduler, toasts, junctions
+macsys = _load_module("account_pool_macsys", "macsys.py")      # launchd, notifications on macOS
 tracker = _load_module("account_pool_tracker_hook", "tracker.py")   # session tracking (post_api_request hook)
 WINDOWS = os.name == "nt"
+MACOS = sys.platform == "darwin"
 
 
 def _quiet() -> dict:
@@ -607,8 +609,8 @@ def _activity_path() -> Path:
 
 
 def _in_timer() -> bool:
-    """True inside a run of the balance timer: on Windows its balance.cmd sets HERMES_ACCOUNT_POOL_TIMER=1,
-    on Linux the systemd service's cgroup carries the unit name."""
+    """True inside a run of the balance timer: on Windows and macOS its script sets
+    HERMES_ACCOUNT_POOL_TIMER=1, on Linux the systemd service's cgroup carries the unit name."""
     if not _TIMER_PROC:
         flag = os.environ.get("HERMES_ACCOUNT_POOL_TIMER") == "1"
         if not flag and not WINDOWS:
@@ -674,6 +676,7 @@ LOG_LINES = {
     "notify": r"^(desktop alerts|telegram alerts|Telegram alerts (are now|go to)|Daily summary (on|off)|Bot alerts)",
     "wake": r"^(Automatic wake (on|off)|Wake model)",
     "privacy": r"^Email masking (on|off)",
+    "reset": r"^(Limit reset used|Back in rotation)",
 }
 
 
@@ -731,12 +734,16 @@ def _desktop_channel() -> tuple:
     notification through Windows PowerShell on Windows."""
     if WINDOWS:
         return bool(winsys.powershell()), "Windows notifications"
+    if MACOS:
+        return bool(shutil.which("osascript", path="/usr/bin")), "macOS notifications"
     return bool(shutil.which("notify-send")), "notify-send"
 
 
 def _desktop_send(title: str, body: str, icon: str = "dialog-warning") -> bool:
     if WINDOWS:
         return winsys.toast(title, body)
+    if MACOS:
+        return macsys.notify(title, body)
     try:
         r = subprocess.run(["notify-send", "-a", "Hermes", "-i", icon, title, body], capture_output=True, timeout=10)
         return r.returncode == 0
@@ -1658,6 +1665,8 @@ def _timer_active() -> bool:
     if WINDOWS:
         task = winsys.query_task()
         return bool(task and task["enabled"])
+    if MACOS:
+        return macsys.query() is not None
     try:
         return subprocess.run(["systemctl", "--user", "is-active", "--quiet", "hermes-account-balance.timer"],
                               timeout=10).returncode == 0
@@ -1743,6 +1752,21 @@ def _log_actions(provider: str, actions: list, dry: bool) -> None:
                 "unpark" if a.startswith("unpark ") else "summary" if a.startswith("daily") else
                 "wake" if a.startswith(("woke ", "wake failed")) else "balance")
         _log(provider, kind, a)
+
+
+def _limit_lifted(entry, usage, threshold: float) -> bool:
+    """True when Hermes still holds an account for a 429 although a live reading taken since is under the
+    threshold. Left alone: a hold that ends within 15 minutes anyway, one younger than 10 minutes (the usage
+    number can lag, and a refused account is not retried on every run) and a reading from the history."""
+    if (_entry_state(entry) != "LIMITED" or getattr(entry, "last_error_code", None) != 429
+            or entry.label in _CACHED or usage[0] >= threshold):
+        return False
+    try:
+        now = time.time()
+        return (float(getattr(entry, "last_error_reset_at", None) or 0) > now + 900
+                and float(getattr(entry, "last_status_at", None) or now) < now - 600)
+    except (TypeError, ValueError):
+        return False
 
 
 def _cmd_balance(args) -> int:
@@ -1878,6 +1902,14 @@ def _cmd_balance(args) -> int:
             if not dry:
                 pool.reset_status(e.id)
 
+    # Hermes keeps an account it saw hit its limit out until the reset time it was told, even when the limit was
+    # reset before that (a reset the user spent, one the provider gave everyone, an upgrade).
+    for e, u in known:
+        if e.id not in full_ids and _limit_lifted(e, u, threshold):
+            actions.append(f"release {e.label} ({u[0]:.0f}%): its limit was reset early")
+            if not dry:
+                pool.reset_status(e.id)
+
     def sort_key(row):
         e, u, flag = row
         if flag == "dead":
@@ -1928,10 +1960,13 @@ def _cmd_balance(args) -> int:
 def _cmd_balance_all(args) -> int:
     """`hermes account all balance`, what the timer runs: balance every provider with accounts (in rotation or
     parked), one after the other. A provider that fails does not stop the others; the exit code says it did."""
-    timer = WINDOWS and _in_timer()
+    timer = (WINDOWS or MACOS) and _in_timer()
     if timer:
         _timer_run_mark(None)
-    if not WINDOWS and _in_timer():
+        if not WINDOWS:
+            import signal
+            signal.alarm(macsys.RUN_LIMIT)       # launchd never ends a hung run, and starts no other meanwhile
+    elif _in_timer():
         _heal_timer_live()
     rc = 1
     try:
@@ -1940,6 +1975,8 @@ def _cmd_balance_all(args) -> int:
     finally:
         if timer:
             _timer_run_mark(rc)
+            if not WINDOWS:
+                signal.alarm(0)
 
 
 def _balance_every(args) -> int:
@@ -1962,13 +1999,13 @@ def _balance_every(args) -> int:
 
 
 def _timer_run_path() -> Path:
-    """Windows: the timer's own record of its last run (Task Scheduler's run history is not readable
-    without admin rights or PowerShell, and its texts are translated)."""
+    """Windows and macOS: the timer's own record of its last run (Task Scheduler's run history is not
+    readable without admin rights or PowerShell, and its texts are translated; launchd keeps no times)."""
     return winsys.task_dir(_root()) / "last-run.json"
 
 
 def _timer_run_mark(rc: int | None) -> None:
-    """Called by `all balance` when it runs from the Windows timer: rc None at the start, the exit code at the end."""
+    """Called by `all balance` when it runs from the Windows or macOS timer: rc None at the start, the exit code at the end."""
     try:
         path = _timer_run_path()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -2004,11 +2041,37 @@ def _timer_info_windows() -> dict:
     return out
 
 
+def _timer_info_macos() -> dict:
+    job = macsys.query()
+    out = {"active": job is not None, "running": False, "result": "success", "last": "never",
+           "next": "", "next_ts": None, "last_ts": None, "log": str(macsys.log_path(_root()))}
+    rec = _load_json(_timer_run_path(), {}) or {}
+    start, now = rec.get("start"), time.time()
+    if start:
+        out["last_ts"], out["last"] = start, time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start))
+    if job is None:
+        return out
+    out["running"], out["interval"] = job["running"], job["interval"]
+    if out["running"]:
+        out["last"] = "running now"
+    elif job["exit"]:                                 # also a hermes that did not start at all
+        out["result"] = f"exit-code {job['exit']}"
+    elif start and not rec.get("end"):                # stopped by the time limit, a logout or a shutdown
+        out["result"] = "did not finish"
+    if start:
+        # launchd counts from the load, not from the last run: after a gap the next one is at most one interval away
+        out["next_ts"] = max(start + job["interval"], now)
+        out["next"] = _hhmm(out["next_ts"])
+    return out
+
+
 def _timer_info() -> dict:
-    """Balance timer state from systemd (Task Scheduler on Windows): active, running, result, last (text),
+    """Balance timer state from systemd (Task Scheduler on Windows, launchd on macOS): active, running, result, last (text),
     next (text), next_ts, last_ts."""
     if WINDOWS:
         return _timer_info_windows()
+    if MACOS:
+        return _timer_info_macos()
     out = {"active": _timer_active(), "running": False, "result": "?", "last": "never", "next": ""}
     try:
         res = subprocess.run(["systemctl", "--user", "show", "hermes-account-balance.service",
@@ -2194,7 +2257,8 @@ def _process_kind(pid):
         except PermissionError:
             pass
         try:
-            args = [a.decode(errors="replace") for a in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")]
+            args = (macsys.cmdline(pid) if MACOS else
+                    [a.decode(errors="replace") for a in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")])
         except OSError:
             return "session"
     if "gateway" in args:
@@ -2388,13 +2452,16 @@ def _doctor_checks(provider: str) -> list:
         elif WINDOWS and timer.get("last_ts") and time.time() - timer["last_ts"] > 3 * (timer.get("interval") or 300) + 120:
             add("warn", f"balance timer active, but its last run was {timer['last']}: Task Scheduler runs it only "
                         f"while you are signed in to Windows. If you were, see {_timer_log_hint()}")
+        elif MACOS and timer.get("last_ts") and time.time() - timer["last_ts"] > 3 * (timer.get("interval") or 300) + 120:
+            add("warn", f"balance timer active, but its last run was {timer['last']}: launchd does not run it while "
+                        f"the Mac sleeps. If it was awake, see {_timer_log_hint()}")
         else:
             add("ok", f"balance timer active, last run {timer['last']}")
         if active and _timer_file_stale():
             add("warn", f"the balance timer file is from account-pool 4.0.1 or older: after a login more than 2 "
                         f"minutes after boot it stops running. The next timer run repairs it. "
                         f"Now: hermes account {provider} setup --timer")
-        if WINDOWS:
+        if WINDOWS or MACOS:
             execs = "\n".join(_timer_lines().values())
         else:
             execs = subprocess.run(["systemctl", "--user", "show", "hermes-account-balance.service", "-p", "ExecStart"],
@@ -2404,7 +2471,7 @@ def _doctor_checks(provider: str) -> list:
                         f"for {provider} wait for a manual balance). Fix: hermes account {provider} setup --timer "
                         f"(the timer then balances every provider with accounts, later ones included)")
     except Exception as x:
-        add("warn", f"could not query {'Task Scheduler' if WINDOWS else 'systemd'}: {x}")
+        add("warn", f"could not query {_timer_system()}: {x}")
 
     # history freshness
     hist = _read_history(provider, time.time() - 3600) if _has_usage(provider) else None
@@ -3751,9 +3818,11 @@ ALL = "all"          # `hermes account all balance`: every provider with account
 def _timer_lines() -> dict:
     """{provider or "all": its ExecStart line} of the installed balance service, in order (empty without the
     unit file). Lines are kept as written, so options added by hand (--threshold 85) survive a rewrite.
-    On Windows: the command lines of balance.cmd, without the log redirect."""
+    On Windows and macOS: the command lines of balance.cmd or balance.sh, without the log redirect."""
     if WINDOWS:
         return winsys.read_lines(_root())
+    if MACOS:
+        return macsys.read_lines(_root())
     try:
         text = (_unit_dir() / f"{UNIT_NAME}.service").read_text(encoding="utf-8")
     except OSError:
@@ -3806,7 +3875,7 @@ def _timer_file_stale(text: str = None) -> bool:
     login more than 2 minutes after boot, systemd loads the last run from Persistent's stamp, counts the boot
     trigger as used, and OnUnitActiveSec= has no run in this session to count from: no next run, ever.
     A file with OnCalendar= (where Persistent= belongs) is left alone."""
-    if WINDOWS:
+    if WINDOWS or MACOS:
         return False
     if text is None:
         try:
@@ -3851,7 +3920,7 @@ def _heal_timer_live() -> None:
 def _timer_stuck(info: dict = None) -> bool:
     """Linux: the timer is active, not running, and systemd has no next run for it, so it never runs again by
     itself (a stale timer file after a late login). _timer_info sets it as "stuck"."""
-    if WINDOWS:
+    if WINDOWS or MACOS:
         return False
     return bool((info if info is not None else _timer_info()).get("stuck"))
 
@@ -3861,14 +3930,15 @@ def _write_timer(provs: list) -> None:
     balances every provider with accounts; otherwise one ExecStart per provider, run in order. Hand-added
     options are kept. An existing timer file keeps its lines (its interval may have been changed by hand); one
     from 4.0.1 or older is repaired (_heal_timer_file).
-    On Windows: balance.cmd and balance.vbs in <Hermes home>/account-pool-timer (the task is registered by
-    _timer_on)."""
-    if WINDOWS:
+    On Windows and macOS: balance.cmd and balance.vbs, or balance.sh, in <Hermes home>/account-pool-timer (the
+    task or LaunchAgent is registered by _timer_on)."""
+    if WINDOWS or MACOS:
         keep = _timer_lines()
         opts = _timer_opts(keep)
         opts = f" {opts}" if opts else ""
-        lines = [keep.get(p) or winsys.command(_hermes_bin(), p, opts) for p in provs]
-        winsys.write_files(_root(), lines, None if _default_root() else str(_root()), _timer_description(provs))
+        system, write = (winsys, winsys.write_files) if WINDOWS else (macsys, macsys.write_script)
+        lines = [keep.get(p) or system.command(_hermes_bin(), p, opts) for p in provs]
+        write(_root(), lines, None if _default_root() else str(_root()), _timer_description(provs))
         return
     d = _unit_dir()
     d.mkdir(parents=True, exist_ok=True)
@@ -3898,6 +3968,9 @@ def _timer_on(provs: list) -> None:
         except RuntimeError:
             pass                                        # the task runs within 5 minutes anyway
         return
+    if MACOS:
+        macsys.install(_root())                         # RunAtLoad: first run now, in the background
+        return
     _systemctl("daemon-reload")
     _systemctl("enable", "--now", f"{UNIT_NAME}.timer")
     _systemctl("start", "--no-block", f"{UNIT_NAME}.service")       # first run now, in the background
@@ -3913,6 +3986,12 @@ def _timer_drop(provider: str, provs: list) -> None:
         else:
             winsys.delete_task()
             winsys.remove_files(_root())
+        return
+    if MACOS:
+        if rest:
+            _write_timer(rest)
+        else:
+            macsys.remove(_root())
         return
     if rest:
         _write_timer(rest)
@@ -3970,16 +4049,24 @@ def _timer_where() -> str:
     """Where the timer lives, for setup's plan."""
     if WINDOWS:
         return f'a Task Scheduler task "{winsys.TASK_NAME}" ({winsys.task_dir(_root())})'
+    if MACOS:
+        return f"a launchd agent ({macsys.plist_path()})"
     return f"systemd user units in {_unit_dir()}"
 
 
+def _timer_system() -> str:
+    return "Task Scheduler" if WINDOWS else "launchd" if MACOS else "systemd"
+
+
 def _timer_available() -> bool:
-    return WINDOWS or bool(shutil.which("systemctl"))
+    return WINDOWS or MACOS or bool(shutil.which("systemctl"))
 
 
 def _timer_log_hint() -> str:
     if WINDOWS:
         return f"the log {winsys.log_path(_root())}"
+    if MACOS:
+        return f"the log {macsys.log_path(_root())}"
     return "journalctl --user -u hermes-account-balance.service -n 20"
 
 
@@ -4023,6 +4110,7 @@ def _cmd_setup(args) -> int:
             rest = [p for p in provs if p != provider]
             gone = (f'remove the balance timer (the Task Scheduler task "{winsys.TASK_NAME}" and '
                     f'{winsys.task_dir(root)})' if WINDOWS else
+                    f"remove the balance timer (the launchd agent {macsys.plist_path()})" if MACOS else
                     f"remove the balance timer ({_unit_dir()}/{UNIT_NAME}.service and .timer)")
             if follows:
                 change(f"take {provider} out of the balance timer: it then runs {', '.join(rest)} only, one line each, "
@@ -4090,7 +4178,7 @@ def _cmd_setup(args) -> int:
                     f"later are included by themselves)"),
                    lambda: _timer_on([ALL]))
         elif want_timer and not active:
-            change("start the balance timer (" + ("Task Scheduler" if WINDOWS else "systemctl --user enable --now")
+            change("start the balance timer (" + ("Task Scheduler" if WINDOWS else "launchd" if MACOS else "systemctl --user enable --now")
                    + ")", lambda: _timer_on(list(lines)))
         elif want_timer and broken:
             change("repair the balance timer: first run 2 minutes after login (OnStartupSec=, no Persistent=), "
@@ -4445,6 +4533,102 @@ def _cmd_wake(args) -> int:
     return 1 if failed else 0
 
 
+# ── reset: spend a limit reset the provider gave an account ─────────────────
+
+def _reset_mode(provider: str) -> str:
+    """"redeem" (the plugin can spend it), "page" (only on the provider's own page) or "" (none known)."""
+    ad = providers.get(provider)
+    return "redeem" if ad.has_redeem else "page" if ad.reset_url else ""
+
+
+def _reset_list(provider: str) -> int:
+    ad = providers.get(provider)
+    pool = _pool(provider)
+    _p(f"[{provider}] limit resets")
+    parked = _parked_ids(provider)
+    for e in sorted(pool.entries(), key=lambda e: (e.id in parked, e.priority)):
+        state = "PARKED" if e.id in parked else _entry_state(e)
+        u = _usage_full(provider, e) if state != "DEAD" and not _token_expired(e) else None
+        count = ad.last_resets if u and e.label not in _CACHED else None
+        text = "" if not ad.has_redeem else "  resets n/a" if count is None else f"  {count} reset(s) saved"
+        _p(f"  {e.label:34s} {state:8s} " + (f"{u[0]:4.0f}%" if u else "  n/a") + text)
+    if ad.has_redeem:
+        _p(f"Use one: hermes account {provider} reset <target>")
+    else:
+        _p(f"Whether an account has a reset shows only at {ad.reset_url} (signed in as that account).")
+        _p(f"After using one there: hermes account {provider} reset <target>  (puts the account back in rotation)")
+    return 0
+
+
+def _cmd_reset(args) -> int:
+    """Spend one saved limit reset of an account (openai-codex, through Hermes' own redeem function), or for a
+    provider that offers it only on its page (anthropic) say where, and put the account back once it is done."""
+    provider = _norm(args.provider)
+    ad, mode, force = providers.get(provider), _reset_mode(provider), bool(getattr(args, "force", False))
+    if not mode:
+        raise SystemExit(f"[{provider}] no limit resets are known for this provider.")
+    if _no_accounts(provider):
+        return 0
+    if not args.target:
+        return _reset_list(provider)
+    pool = _pool(provider)
+    _, entry, error = pool.resolve_target(args.target)
+    if entry is None:
+        raise SystemExit(f"{error} See: hermes account {provider} list")
+    if ad.oauth_only and not _oauth(entry):
+        raise SystemExit(f"{entry.label} is an API key: it has no usage limit to reset.")
+    if getattr(entry, "last_status", None) == "dead":
+        raise SystemExit(f"{entry.label} needs a new sign-in first: hermes account {provider} relogin {entry.label}")
+    item = _find_parked(provider, entry.id)
+    entry = _fresh_parked(provider, pool, item, entry) if item else _refresh_if_expired(provider, pool, entry)
+    u = _usage_full(provider, entry) if entry is not None else None
+    if not u or entry.label in _CACHED:
+        raise SystemExit(f"Live usage could not be read ({_usage_reason(provider) or 'token refresh failed'}), "
+                         "so nothing was changed. Try again in a few minutes.")
+    detail = f" ({u[2]})" if u[2] else ""
+    _p(f"[{provider}] {entry.label}: {u[0]:.0f}% used{detail}")
+    if mode == "redeem":
+        count = ad.last_resets
+        if not count:
+            _p("It has no saved reset, so there is nothing to use.")
+            return 1
+        if u[0] < 100 and not force:
+            _p(f"Not used: the limit is not reached, so most of the reset would be wasted. It has {count} saved. "
+               "Use it anyway: --force")
+            return 1
+        if not _confirm(f"Use 1 of {count} saved reset(s) of {entry.label}? It cannot be undone.",
+                        getattr(args, "yes", False)):
+            _p("Nothing changed.")
+            return 1
+        ok, message = ad.redeem(entry, force)
+        if not ok:
+            _p(f"Reset not used: {message}")
+            return 1
+        _p(f"Limit reset used for {entry.label}: {message}")
+        pool = _pool(provider)                          # Hermes wrote to the pool on its own copy
+        if item:
+            _hold(pool, entry.id, _hold_until(item))    # it stays parked
+            _p("It is parked and stays parked.")
+            return 0
+        after = _find_entry(pool, entry.id)
+        if after is not None and _entry_state(after) in ("BENCHED", "LIMITED"):
+            pool.reset_status(after.id)
+        _p("It is back in rotation; the next balance run sorts it by its new usage.")
+        return 0
+    if u[0] >= 90:
+        _p(f"{provider} offers limit resets only on its own page, when the account has one:")
+        _p(f"  1. Sign in as {entry.label} at {ad.reset_url}")
+        _p("  2. Under Limit resets choose Reset for free. It cannot be undone.")
+        _p(f"  3. Run this again: hermes account {provider} reset {entry.label}")
+        return 1
+    if not item and _entry_state(entry) in ("BENCHED", "LIMITED"):
+        pool.reset_status(entry.id)
+        _p(f"Back in rotation: {entry.label}, its limit is no longer reached.")
+        return 0
+    _p("It is parked and stays parked." if item else "Its limit is not reached and it is in rotation: nothing to do.")
+    return 0
+
+
 def _cmd_privacy(args) -> int:
     sub = (args.target or "status").strip().lower()
     if sub in ("on", "off"):
@@ -4488,6 +4672,7 @@ ACTIONS = [
     ("setup", "[--timer] [--strategy] [--undo]", "Profiles, session tracker and (--timer) the balance timer; shows the plan first"),
     ("notify", "[status|test|summary|...]", "Alert channels (desktop, Telegram) and the daily summary"),
     ("wake", "[<target>|status|models|...]", "Start the 5-hour window of idle accounts now (one tiny request)"),
+    ("reset", "[<target>] [--force] [--yes]", "Use a saved limit reset (openai-codex), or say where to (anthropic)"),
     ("privacy", "[on|off|status]", "Mask emails in the page, alerts and output (al•••e@e•••.com)"),
     ("help", "", "Show this help"),
 ]
@@ -4541,15 +4726,15 @@ HANDLERS = {"add": _cmd_add, "remove": _cmd_remove, "list": _cmd_list, "check": 
             "report": _cmd_report, "park": _cmd_park, "unpark": _cmd_unpark, "relogin": _cmd_relogin,
             "balance": _cmd_balance, "doctor": _cmd_doctor, "notify": _cmd_notify, "schedule": _cmd_schedule,
             "unschedule": _cmd_unschedule, "strategy": _cmd_strategy, "sessions": _cmd_sessions, "log": _cmd_log,
-            "setup": _cmd_setup, "wake": _cmd_wake, "privacy": _cmd_privacy}
+            "setup": _cmd_setup, "wake": _cmd_wake, "reset": _cmd_reset, "privacy": _cmd_privacy}
 NEEDS_TARGET = {"park", "unpark", "relogin", "add", "remove", "unschedule"}
-OPTIONAL_TARGET = {"notify", "schedule", "strategy", "wake", "privacy"}
+OPTIONAL_TARGET = {"notify", "schedule", "strategy", "wake", "privacy", "reset"}
 OPTIONS = {"threshold": ("--threshold", {"balance"}), "dry_run": ("--dry-run", {"balance", "wake"}),
            "until": ("--until", {"park"}), "hours": ("--hours", {"report", "sessions", "log"}),
-           "minutes": ("--minutes", {"who"}), "yes": ("--yes", {"relogin", "add", "remove", "strategy", "setup"}),
+           "minutes": ("--minutes", {"who"}), "yes": ("--yes", {"relogin", "add", "remove", "strategy", "setup", "reset"}),
            "key": ("--key", {"add"}), "every": ("--every", {"schedule"}), "chart": ("--chart", {"report"}),
            "only": ("--only", {"strategy"}), "timer": ("--timer", {"setup"}), "strategy": ("--strategy", {"setup"}),
-           "undo": ("--undo", {"setup"})}
+           "undo": ("--undo", {"setup"}), "force": ("--force", {"reset"})}
 
 
 def _dispatch(args) -> int:
@@ -4630,7 +4815,7 @@ def _setup(parser) -> None:
     parser.add_argument("--until", default=None, help="park: return automatically (17:00, +2h, 90m)")
     parser.add_argument("--hours", type=float, default=None, help="report, sessions, log: period in hours (default 24)")
     parser.add_argument("--minutes", type=float, default=None, help="who: activity window (default 30)")
-    parser.add_argument("--yes", action="store_true", help="add/remove/relogin/strategy/setup: skip the confirmation prompt")
+    parser.add_argument("--yes", action="store_true", help="add/remove/relogin/strategy/setup/reset: skip the confirmation prompt")
     parser.add_argument("--key", action="store_true", help="add: add an API key instead of a sign-in")
     parser.add_argument("--device", action="store_true",
                         help="add/relogin (openai-codex): sign in with a device code instead of the browser")
@@ -4639,6 +4824,7 @@ def _setup(parser) -> None:
     parser.add_argument("--only", default=None, help="strategy: only these profiles (comma-separated)")
     parser.add_argument("--timer", action="store_true", help="setup: install the balance timer (every 5 minutes)")
     parser.add_argument("--strategy", action="store_true", help="setup: set fill_first in every profile")
+    parser.add_argument("--force", action="store_true", help="reset: use it although the limit is not reached")
     parser.add_argument("--undo", action="store_true", help="setup: take the profile and timer changes back")
     parser.set_defaults(func=_dispatch)
 

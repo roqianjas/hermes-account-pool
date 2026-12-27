@@ -54,6 +54,11 @@ class Relay:
             # computer: the user opens it in the browser profile that is signed in as the account.
             for key in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER"):
                 env.pop(key, None)
+        elif sys.platform == "darwin":
+            # The same on a Mac, which always has a browser: one that does nothing, so the link is not opened
+            # on this computer (the page may be shown on another one, and the default browser may be signed
+            # in as another account).
+            env["BROWSER"] = "/usr/bin/true"
         opts = {"creationflags": no_window | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)} if windows \
             else {"start_new_session": True}
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

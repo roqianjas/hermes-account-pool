@@ -2506,7 +2506,11 @@
    "model_name": "claude-haiku-4-5"
   },
   "privacy": false,
-  "alert_week_above": 90
+  "alert_week_above": 90,
+  "reset": {
+   "mode": "page",
+   "url": "https://claude.ai/settings/usage"
+  }
  },
  "/status?provider=openai-codex": {
   "provider": "openai-codex",
@@ -2621,7 +2625,11 @@
    "model_text": "the smallest model the account offers (default)",
    "model_name": "the smallest model the account offers"
   },
-  "privacy": false
+  "privacy": false,
+  "reset": {
+   "mode": "redeem",
+   "url": ""
+  }
  },
  "/summary?provider=anthropic": {
   "provider": "anthropic",

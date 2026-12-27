@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Remove the account-pool plugin (with the Hermes Desktop page and its session tracking in every
-# profile), the retired account-pool-tracker plugin if it is still there, and the systemd timer.
+# profile), the retired account-pool-tracker plugin if it is still there, and the timer (systemd, or launchd on macOS).
 # Accounts in the credential pool are NOT touched. A parked account stays in the pool, held out of
 # rotation by Hermes until its park time ends (a park without an end time: up to 30 days); unpark
 # it before uninstalling, or return every held account at once with `hermes auth reset <provider>`.
@@ -25,6 +25,10 @@ UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 systemctl --user disable --now hermes-account-balance.timer 2>/dev/null || true
 rm -f "$UNIT_DIR/hermes-account-balance.service" "$UNIT_DIR/hermes-account-balance.timer"
 systemctl --user daemon-reload 2>/dev/null || true
+if [ "$(uname)" = Darwin ]; then
+  for domain in gui user; do launchctl bootout "$domain/$(id -u)/hermes-account-balance" 2>/dev/null || true; done
+  rm -f "$HOME/Library/LaunchAgents/hermes-account-balance.plist" "$ROOT/account-pool-timer/balance.sh"
+fi
 echo "timer removed"
 
 if [ -d "$ROOT/profiles" ]; then
