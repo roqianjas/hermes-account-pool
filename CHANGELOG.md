@@ -2,6 +2,13 @@
 
 All releases of the `account-pool` plugin. Up to 3.13 its session tracker was a separate plugin, `account-pool-tracker` (last version 1.5.1); since 4.0 it is part of `account-pool`.
 
+## 4.2.1
+
+- **`relogin` works for an account whose label is not an email.** An account added with plain `hermes auth add --label work` (or `claude2`, `personal`) could not be signed in again: the new sign-in's email was compared with the label, never matched, and was discarded as `Signed in as you@example.com, not work`, from the terminal and from the page's **Sign in again** alike, the right account included. Such a label has no email to compare, so the sign-in is now kept in the old entry's place, label and position unchanged, unless it belongs to another account in the pool: by its label, or, for other accounts without an email label, by the email the provider reports. (Contributed by @dangerousbeans.) Email labels are checked exactly as before.
+- `check`: no `WRONG LABEL` for such an account either; it compared the same way and flagged every one.
+- README: `relogin` says so. The PDF is not regenerated.
+- Tests: `api_sandbox` covers a non-email label signed in again as its account, as an email already in the pool, and as the account behind another non-email label.
+
 ## 4.2.0
 
 macOS support and limit resets.

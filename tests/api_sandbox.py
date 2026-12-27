@@ -185,6 +185,35 @@ check("fake-at-r2" in toks and "fake-at-r1" not in toks and "fake-at-a2" not in 
 added = [e for e in core._pool("anthropic").entries() if e.label == "dave@example.com"]
 check(added and added[0].source == "manual:hermes_pkce", "saved by Hermes like its own `hermes auth add anthropic`")
 
+
+def relabel(old, new):
+    path = Path(HOME) / "auth.json"
+    data = json.loads(path.read_text())
+    for e in data["credential_pool"]["anthropic"]:
+        if e.get("label") == old:
+            e["label"] = new
+    path.write_text(json.dumps(data))
+
+
+# an account added with plain `hermes auth add --label work` has no email in its label
+relabel("dave@example.com", "work")
+before = entries()
+check(signin("relogin", "work", "gina@example.com", "r3")[0] == "rejected" and entries() == before,
+      "relogin of a non-email label as an email already pooled leaves the pool unchanged")
+status, msg = signin("relogin", "work", "dave@example.com", "r4")
+after = entries()
+check(status == "done" and [l for l, _ in after] == [l for l, _ in before] and after != before,
+      "relogin of a non-email label: accepted, label and position kept")
+# two such accounts: the label says nothing, so the provider's email of the other one decides
+relabel("gina@example.com", "personal")
+gina = next(e for e in core._pool("anthropic").entries() if e.label == "personal")
+TOK[gina.access_token] = "gina@example.com"
+before = entries()
+check(signin("relogin", "work", "gina@example.com", "r5")[0] == "rejected" and entries() == before,
+      "relogin of a non-email label as the account behind another non-email label leaves the pool unchanged")
+relabel("personal", "gina@example.com")
+relabel("work", "dave@example.com")
+
 # ── openai-codex sign-in from the page: browser (loopback) and device code ──
 from hermes_cli import auth_codex  # noqa: E402
 
